@@ -1,0 +1,6 @@
+inventories/production/hosts.yml
+inventories/production/group_vars/all.yml
+*.retry
+*.vault.yml
+.env
+

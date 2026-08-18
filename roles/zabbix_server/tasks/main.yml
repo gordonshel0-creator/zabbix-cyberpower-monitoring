@@ -1,0 +1,121 @@
+---
+- name: Validate required variables
+  ansible.builtin.assert:
+    that:
+      - zabbix_db_password != 'change_me'
+      - zabbix_db_root_password != 'change_me'
+      - zabbix_server_name != 'zabbix.example.com'
+    fail_msg: Configure the domain and encrypted database passwords before deployment.
+
+- name: Install prerequisite packages
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - python3-pymysql
+    state: present
+    update_cache: true
+
+- name: Download Zabbix repository package
+  ansible.builtin.get_url:
+    url: "{{ zabbix_release_url }}"
+    dest: "/tmp/{{ zabbix_release_package }}"
+    mode: "0644"
+
+- name: Install Zabbix repository package
+  ansible.builtin.apt:
+    deb: "/tmp/{{ zabbix_release_package }}"
+
+- name: Install Zabbix, Nginx, and MariaDB packages
+  ansible.builtin.apt:
+    name:
+      - mariadb-server
+      - nginx
+      - zabbix-server-mysql
+      - zabbix-frontend-php
+      - zabbix-nginx-conf
+      - zabbix-sql-scripts
+      - zabbix-agent
+    state: present
+    update_cache: true
+
+- name: Enable and start MariaDB
+  ansible.builtin.service:
+    name: mariadb
+    state: started
+    enabled: true
+
+- name: Set MariaDB root password
+  community.mysql.mysql_user:
+    name: root
+    host: localhost
+    password: "{{ zabbix_db_root_password }}"
+    login_unix_socket: /run/mysqld/mysqld.sock
+  no_log: true
+
+- name: Create Zabbix database
+  community.mysql.mysql_db:
+    name: "{{ zabbix_db_name }}"
+    encoding: utf8mb4
+    collation: utf8mb4_bin
+    login_user: root
+    login_password: "{{ zabbix_db_root_password }}"
+  no_log: true
+
+- name: Create Zabbix database user
+  community.mysql.mysql_user:
+    name: "{{ zabbix_db_user }}"
+    password: "{{ zabbix_db_password }}"
+    priv: "{{ zabbix_db_name }}.*:ALL"
+    host: localhost
+    login_user: root
+    login_password: "{{ zabbix_db_root_password }}"
+  no_log: true
+
+- name: Check whether the Zabbix schema is imported
+  community.mysql.mysql_query:
+    login_db: "{{ zabbix_db_name }}"
+    login_user: "{{ zabbix_db_user }}"
+    login_password: "{{ zabbix_db_password }}"
+    query: "SHOW TABLES LIKE 'users'"
+  register: zabbix_schema_check
+  no_log: true
+
+- name: Import initial Zabbix schema
+  ansible.builtin.shell: >-
+    set -o pipefail && zcat /usr/share/zabbix-sql-scripts/mysql/server.sql.gz |
+    mysql --user={{ zabbix_db_user | quote }}
+    --password={{ zabbix_db_password | quote }} {{ zabbix_db_name | quote }}
+  args:
+    executable: /bin/bash
+  when: zabbix_schema_check.query_result[0] | length == 0
+  no_log: true
+
+- name: Configure Zabbix server database access
+  ansible.builtin.template:
+    src: database.conf.j2
+    dest: /etc/zabbix/zabbix_server.conf.d/database.conf
+    owner: root
+    group: zabbix
+    mode: "0640"
+  notify: Restart Zabbix server
+  no_log: true
+
+- name: Configure Zabbix Nginx virtual host
+  ansible.builtin.template:
+    src: nginx.conf.j2
+    dest: /etc/zabbix/nginx.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart Nginx
+
+- name: Enable Zabbix services
+  ansible.builtin.service:
+    name: "{{ item }}"
+    state: started
+    enabled: true
+  loop:
+    - zabbix-server
+    - zabbix-agent
+    - nginx
+

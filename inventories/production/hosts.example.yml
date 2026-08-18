@@ -1,0 +1,11 @@
+all:
+  children:
+    zabbix_servers:
+      hosts:
+        monitoring:
+          ansible_host: 192.0.2.10
+    ups_agents:
+      hosts:
+        ups_host:
+          ansible_host: 192.0.2.20
+

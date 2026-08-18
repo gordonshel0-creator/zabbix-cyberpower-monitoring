@@ -1,0 +1,13 @@
+---
+- name: Deploy Zabbix server
+  hosts: zabbix_servers
+  become: true
+  roles:
+    - zabbix_server
+
+- name: Configure CyberPower UPS monitoring
+  hosts: ups_agents
+  become: true
+  roles:
+    - cyberpower_agent
+
